@@ -21,6 +21,8 @@ static constexpr uint32_t LVGL_TASK_PRIORITY = 2;
 static constexpr uint32_t LVGL_TASK_MAX_DELAY_MS = 500;
 static constexpr uint32_t LVGL_TASK_MIN_DELAY_MS = (1000 / CONFIG_FREERTOS_HZ);
 
+static void *rot_buf = nullptr;
+
 LVGLPort::LVGLPort(I2C &i2c)
     : display(i2c), lv_display(nullptr), lv_touch(nullptr), lv_cursor(nullptr),
       tick_timer(nullptr), lv_task(nullptr), buf1(nullptr), buf2(nullptr) {}
@@ -43,19 +45,32 @@ LVGLPort::~LVGLPort() {
     }
     heap_caps_free(buf1);
     heap_caps_free(buf2);
+    heap_caps_free(rot_buf);
 }
 
 static void lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area,
                           uint8_t *px_map) {
+    lv_display_rotation_t rot = lv_display_get_rotation(disp);
+
+    lv_area_t a = *area;
+    uint32_t stride = lv_area_get_width(&a) * 3;
+
+    if (rot != LV_DISPLAY_ROTATION_0) {
+        lv_color_format_t cf = lv_display_get_color_format(disp);
+        int32_t w = lv_area_get_width(area);
+        int32_t h = lv_area_get_height(area);
+        uint32_t src_stride = lv_draw_buf_width_to_stride(w, cf);
+        lv_display_rotate_area(disp, &a);
+        stride = lv_draw_buf_width_to_stride(lv_area_get_width(&a), cf);
+        lv_draw_sw_rotate(px_map, rot_buf, w, h, src_stride, stride, rot, cf);
+        px_map = static_cast<uint8_t *>(rot_buf);
+    }
+
     esp_lcd_panel_handle_t panel_handle =
         static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
-    int offsetx1 = area->x1;
-    int offsetx2 = area->x2;
-    int offsety1 = area->y1;
-    int offsety2 = area->y2;
-    // pass the draw buffer to the driver
-    esp_lcd_panel_draw_bitmap(panel_handle, offsetx1, offsety1, offsetx2 + 1,
-                              offsety2 + 1, px_map);
+
+    esp_lcd_panel_draw_bitmap(panel_handle, a.x1, a.y1, a.x2 + 1, a.y2 + 1,
+                              px_map);
 }
 
 static void lvgl_touch_cb(lv_indev_t *indev, lv_indev_data_t *data) {
@@ -120,6 +135,10 @@ esp_err_t LVGLPort::init() {
 
     size_t draw_buffer_sz =
         MIPI_DSI_LCD_H_RES * LVGL_DRAW_BUF_LINES * sizeof(lv_color_t);
+
+    rot_buf = heap_caps_aligned_calloc(64, 1, draw_buffer_sz,
+                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+    assert(rot_buf);
 
     buf1 = heap_caps_aligned_calloc(alignment, 1, draw_buffer_sz,
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);

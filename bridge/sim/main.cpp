@@ -2,8 +2,15 @@
 #include "ui.hpp"
 #include <SDL3/SDL.h>
 
+#define HORIZONTAL
+
+#ifdef HORIZONTAL
+static constexpr int32_t H_RES = 1280;
+static constexpr int32_t V_RES = 800;
+#else
 static constexpr int32_t H_RES = 800;
 static constexpr int32_t V_RES = 1280;
+#endif
 static constexpr int32_t BUF_LINES = V_RES / 10;
 
 static SDL_Renderer *renderer;
@@ -11,11 +18,27 @@ static SDL_Texture *texture;
 static lv_point_t mouse_pos;
 static bool mouse_down;
 
+static uint8_t rot_buf[H_RES * BUF_LINES * 3];
+
 static void flush_cb(lv_display_t *disp, const lv_area_t *area,
                      uint8_t *px_map) {
-    SDL_Rect rect = {area->x1, area->y1, lv_area_get_width(area),
-                     lv_area_get_height(area)};
-    SDL_UpdateTexture(texture, &rect, px_map, rect.w * 3);
+    lv_display_rotation_t rot = lv_display_get_rotation(disp);
+    lv_area_t a = *area;
+    uint32_t stride = lv_area_get_width(&a) * 3;
+
+    if (rot != LV_DISPLAY_ROTATION_0) {
+        lv_color_format_t cf = lv_display_get_color_format(disp);
+        int32_t w = lv_area_get_width(area);
+        int32_t h = lv_area_get_height(area);
+        uint32_t src_stride = lv_draw_buf_width_to_stride(w, cf);
+        lv_display_rotate_area(disp, &a);
+        stride = lv_draw_buf_width_to_stride(lv_area_get_width(&a), cf);
+        lv_draw_sw_rotate(px_map, rot_buf, w, h, src_stride, stride, rot, cf);
+        px_map = rot_buf;
+    }
+
+    SDL_Rect rect = {a.x1, a.y1, lv_area_get_width(&a), lv_area_get_height(&a)};
+    SDL_UpdateTexture(texture, &rect, px_map, stride);
 
     if (lv_display_flush_is_last(disp)) {
         SDL_RenderClear(renderer);

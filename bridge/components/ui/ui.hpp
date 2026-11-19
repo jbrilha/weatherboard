@@ -7,6 +7,7 @@
 namespace ui {
 
 void init(lv_display_t *disp);
+void rotate_display(lv_display_rotation_t rotation);
 
 namespace demo {
 

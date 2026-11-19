@@ -1,3 +1,4 @@
+#include "include/lvgl/display/lv_display.h"
 #include "ui.hpp"
 
 static ui::demo::callbacks cbs;
@@ -173,17 +174,65 @@ static void fill_test_cb(lv_event_t *e) {
     }
 }
 
+static lv_display_rotation_t last_rot = LV_DISPLAY_ROTATION_0;
+
+static void rotate_test_cb(lv_event_t *e) {
+    switch (last_rot) {
+    case LV_DISPLAY_ROTATION_0:
+        last_rot = (LV_DISPLAY_ROTATION_90);
+        break;
+    case LV_DISPLAY_ROTATION_90:
+        last_rot = (LV_DISPLAY_ROTATION_180);
+        break;
+    case LV_DISPLAY_ROTATION_180:
+        last_rot = (LV_DISPLAY_ROTATION_270);
+        break;
+    case LV_DISPLAY_ROTATION_270:
+        last_rot = (LV_DISPLAY_ROTATION_0);
+        break;
+    }
+
+    ui::rotate_display(last_rot);
+}
+
 void ui::demo::set_callbacks(callbacks c) { cbs = std::move(c); }
 
 void ui::demo::show() {
     lv_obj_t *scr = lv_obj_create(nullptr);
 
-    lv_obj_t *content = lv_obj_create(scr);
-    lv_obj_remove_style_all(content);
-    lv_obj_set_size(content, LV_PCT(100), LV_PCT(100));
-    create_scales(content);
+    // lv_obj_t *content = lv_obj_create(scr);
+    // lv_obj_remove_style_all(content);
+    // lv_obj_set_size(content, LV_PCT(100), LV_PCT(100));
+    // create_scales(content);
 
-    lv_obj_t *slider = lv_slider_create(scr);
+    lv_obj_t *tabview = lv_tabview_create(scr);
+    lv_obj_set_size(tabview, lv_pct(100), lv_pct(100));
+    lv_tabview_set_tab_bar_position(tabview, LV_DIR_LEFT);
+    lv_tabview_set_active(tabview, 1, false);
+    lv_obj_set_style_bg_color(tabview, lv_color_hex(0x37474f), 0);
+    lv_obj_set_style_bg_opa(tabview, (255 * 100 / 100), 0);
+    lv_obj_t *lv_tabview_tab_bar_0 = lv_tabview_get_tab_bar(tabview);
+    lv_obj_set_width(lv_tabview_tab_bar_0, 100);
+    lv_obj_set_style_bg_color(lv_tabview_tab_bar_0, lv_color_hex(0x222831), 0);
+    lv_obj_set_style_bg_opa(lv_tabview_tab_bar_0, (255 * 100 / 100), 0);
+    lv_obj_set_style_text_color(lv_tabview_tab_bar_0, lv_color_hex(0xeeeeee),
+                                0);
+    lv_obj_t *lv_tabview_tab_0 = lv_tabview_add_tab(tabview, "A");
+    lv_obj_t *label_1 = lv_label_create(lv_tabview_tab_0);
+    lv_obj_set_align(label_1, LV_ALIGN_CENTER);
+    lv_obj_set_style_text_color(label_1, lv_color_hex(0xeeeeee), 0);
+    lv_label_set_text(label_1, "tab view bg = 0x37474f");
+
+    create_scales(lv_tabview_tab_0);
+
+    lv_obj_t *lv_tabview_tab_1 = lv_tabview_add_tab(tabview, "B");
+    lv_obj_set_style_bg_color(lv_tabview_tab_1, lv_color_hex(0xff7043), 0);
+    lv_obj_set_style_bg_opa(lv_tabview_tab_1, (255 * 100 / 100), 0);
+    lv_obj_t *label_2 = lv_label_create(lv_tabview_tab_1);
+    lv_obj_set_align(label_2, LV_ALIGN_CENTER);
+    lv_label_set_text(label_2, "this tab overrides bg = 0xff7043");
+
+    lv_obj_t *slider = lv_slider_create(lv_tabview_tab_1);
     lv_obj_set_width(slider, LV_PCT(75));
     lv_obj_align(slider, LV_ALIGN_BOTTOM_MID, 0, -60);
     lv_slider_set_range(slider, 10, 255);
@@ -191,11 +240,17 @@ void ui::demo::show() {
     lv_obj_add_event_cb(slider, brightness_slider_cb, LV_EVENT_VALUE_CHANGED,
                         nullptr);
 
-    lv_obj_t *fill_btn = lv_button_create(scr);
+    lv_obj_t *lv_tabview_tab_2 = lv_tabview_add_tab(tabview, "C");
+    lv_obj_t *label_3 = lv_label_create(lv_tabview_tab_2);
+    lv_obj_set_align(label_3, LV_ALIGN_CENTER);
+    lv_obj_set_style_text_color(label_3, lv_color_hex(0xeeeeee), 0);
+    lv_label_set_text(label_3, "tab bar bg = 0x222831");
+
+    lv_obj_t *fill_btn = lv_button_create(lv_tabview_tab_2);
     lv_obj_align(fill_btn, LV_ALIGN_TOP_RIGHT, -20, 20);
     lv_label_set_text(lv_label_create(fill_btn), "Fill test");
 
-    lv_obj_t *fill = lv_obj_create(scr);
+    lv_obj_t *fill = lv_obj_create(lv_tabview_tab_2);
     lv_obj_remove_style_all(fill);
     lv_obj_set_size(fill, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
@@ -203,6 +258,17 @@ void ui::demo::show() {
                                                      LV_OBJ_FLAG_CLICKABLE));
     lv_obj_add_event_cb(fill, fill_test_cb, LV_EVENT_CLICKED, fill);
     lv_obj_add_event_cb(fill_btn, fill_test_cb, LV_EVENT_CLICKED, fill);
+
+    lv_obj_t *lv_tabview_tab_3 = lv_tabview_add_tab(tabview, "D");
+    lv_obj_t *label_4 = lv_label_create(lv_tabview_tab_3);
+    lv_obj_set_align(label_4, LV_ALIGN_CENTER);
+    lv_obj_set_style_text_color(label_4, lv_color_hex(0xeeeeee), 0);
+    lv_label_set_text(label_4, "tab bar bg = 0x222831");
+
+    lv_obj_t *rotate_btn = lv_button_create(lv_tabview_tab_3);
+    lv_obj_align(rotate_btn, LV_ALIGN_TOP_RIGHT, -20, 20);
+    lv_label_set_text(lv_label_create(rotate_btn), "Rotate");
+    lv_obj_add_event_cb(rotate_btn, rotate_test_cb, LV_EVENT_CLICKED, nullptr);
 
     lv_screen_load_anim(scr, LV_SCREEN_LOAD_ANIM_FADE_IN, 200, 0, true);
 }
