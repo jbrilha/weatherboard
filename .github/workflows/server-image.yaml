@@ -37,7 +37,7 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}-server:${{ github.sha }}
+            ghcr.io/${{ github.repository }}-server:${{ github.run_number }}-${{ github.sha }}
             ghcr.io/${{ github.repository }}-server:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
