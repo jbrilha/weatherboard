@@ -1,4 +1,3 @@
-mod ipc;
 mod mqtt;
 mod weather;
 mod web;
@@ -10,7 +9,7 @@ use tracing_subscriber::EnvFilter;
 
 use weather::service::WeatherService;
 
-use crate::{ipc::IpcService, mqtt::MqttService};
+use crate::mqtt::MqttService;
 
 const HOST: &str = "0.0.0.0";
 const PORT: &str = "3030";
@@ -26,10 +25,7 @@ async fn main() -> anyhow::Result<()> {
     let weather = Arc::new(WeatherService::default());
     tokio::spawn(weather.clone().run());
 
-    let ipc = IpcService::default(weather.clone())?;
-    tokio::spawn(ipc.run());
-
-    let mqtt = MqttService::default(weather.clone())?;
+    let mqtt = MqttService::default(weather.clone());
     tokio::spawn(mqtt.run());
 
     let app = web::router()

@@ -46,6 +46,9 @@ impl WeatherClient {
     }
 
     pub async fn fetch_next<T: DeserializeOwned>(&self, url: &str) -> anyhow::Result<Forecast<T>> {
+        let mut url = Url::parse(url)?;
+        url.set_scheme("https")
+            .map_err(|_| anyhow::anyhow!("bad next url"))?;
         self.send(self.client.get(url)).await
     }
 

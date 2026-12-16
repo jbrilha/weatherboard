@@ -3,13 +3,11 @@ resolver = "3"
 members = [
     "server",
     "common",
-    "hub",
     "ui",
     "sim",
 ]
 default-members = [
     "server",
-    "hub",
 ]
 exclude = ["firmware", "ffi"]
 
@@ -37,6 +35,12 @@ rumqttd = "0.20.0"
 debug = 2
 lto = true
 opt-level = 'z'
+
+[profile.docker]
+inherits = "release"
+lto = "thin"
+opt-level = 3
+debug = 0
 
 [profile.dev]
 debug = 2

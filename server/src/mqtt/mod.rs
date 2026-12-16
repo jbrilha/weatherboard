@@ -1,107 +1,50 @@
-use std::{
-    collections::HashMap,
-    net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-    thread,
-};
+use rumqttc::v5::{AsyncClient, EventLoop, MqttOptions, mqttbytes::QoS};
+use std::{sync::Arc, time::Duration};
 use tokio_util::bytes::Bytes;
 
 use common::{MAX_PAYLOAD_LEN, Message, ToBoard, mqtt::Topic};
-use rumqttd::{
-    Broker, Config, ConnectionSettings, Notification, RouterConfig, ServerSettings,
-    local::{LinkRx, LinkTx},
-    protocol::{Packet, Publish},
-};
-use tokio::time;
-use tracing::{error, info};
+use tracing::{info, warn};
 
 use crate::weather::service::WeatherService;
 
-const BROKER_ID: usize = 0;
-const HOST: Ipv4Addr = Ipv4Addr::UNSPECIFIED;
 const PORT: u16 = 1883;
-const SERVER_NAME: &str = "v4-1";
-const SERVER_CLIENT_ID: &str = "server";
-
-const MAX_CONNECTIONS: usize = 5;
-const MAX_OUTGOING_PACKET_COUNT: u64 = 100;
-const MAX_SEGMENT_SIZE: usize = 1024 * 1024;
-const MAX_SEGMENT_COUNT: usize = 2;
-
-const CONNECTION_TIMEOUT_MS: u16 = 60_000;
-const MAX_PAYLOAD_SIZE: usize = 20 * 1024;
-const MAX_INFLIGHT_COUNT: usize = 50;
-const NEXT_CONNECTION_DELAY_MS: u64 = 1;
+const MQTT_CLIENT_ID: &str = "weatherserver";
 
 pub struct MqttService {
-    broker: Broker,
-    link_tx: LinkTx,
-    link_rx: LinkRx,
+    client: AsyncClient,
+    event_loop: EventLoop,
     weather: Arc<WeatherService>,
 }
 
 impl MqttService {
-    pub fn new(broker: Broker, weather: Arc<WeatherService>) -> anyhow::Result<Self> {
-        let (link_tx, link_rx) = broker.link(SERVER_CLIENT_ID)?;
-        Ok(Self {
-            broker,
-            link_tx,
-            link_rx,
+    pub fn new(client: AsyncClient, event_loop: EventLoop, weather: Arc<WeatherService>) -> Self {
+        Self {
+            client,
+            event_loop,
             weather,
-        })
+        }
     }
 
-    pub fn default(weather: Arc<WeatherService>) -> anyhow::Result<Self> {
-        let router_config = RouterConfig {
-            max_connections: MAX_CONNECTIONS,
-            max_outgoing_packet_count: MAX_OUTGOING_PACKET_COUNT,
-            max_segment_size: MAX_SEGMENT_SIZE,
-            max_segment_count: MAX_SEGMENT_COUNT,
-            initialized_filters: Some(vec![Topic::Weather.as_str().to_string()]),
-            ..Default::default()
-        };
+    pub fn default(weather: Arc<WeatherService>) -> Self {
+        let host = std::env::var("MQTT_HOST").unwrap_or_else(|_| "localhost".into());
+        let mqtt_opts = MqttOptions::new(MQTT_CLIENT_ID, host, PORT);
 
-        let connections = ConnectionSettings {
-            connection_timeout_ms: CONNECTION_TIMEOUT_MS,
-            max_payload_size: MAX_PAYLOAD_SIZE,
-            max_inflight_count: MAX_INFLIGHT_COUNT,
-            auth: None,
-            external_auth: None,
-            dynamic_filters: false,
-        };
-
-        let server_settings = ServerSettings {
-            name: SERVER_NAME.to_string(),
-            listen: SocketAddr::from((HOST, PORT)),
-            next_connection_delay_ms: NEXT_CONNECTION_DELAY_MS,
-            connections,
-            tls: None,
-        };
-
-        let mut v4: HashMap<String, ServerSettings> = HashMap::new();
-        v4.insert(SERVER_NAME.to_string(), server_settings);
-
-        let config = Config {
-            id: BROKER_ID,
-            router: router_config,
-            v4: Some(v4),
-            ..Default::default()
-        };
-
-        let broker = Broker::new(config);
-        MqttService::new(broker, weather)
+        let (client, event_loop) = AsyncClient::new(mqtt_opts, 10);
+        MqttService::new(client, event_loop, weather)
     }
 
     pub async fn run(self) -> anyhow::Result<()> {
         let Self {
-            mut broker,
-            mut link_tx,
-            link_rx: _link_rx,
+            client,
+            mut event_loop,
             weather,
         } = self;
-        thread::spawn(move || {
-            if let Err(e) = broker.start() {
-                error!("MQTT broker stopped: {e}");
+        tokio::spawn(async move {
+            loop {
+                if let Err(e) = event_loop.poll().await {
+                    warn!("mqtt: {e}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
             }
         });
 
@@ -114,12 +57,14 @@ impl MqttService {
                 continue;
             };
             let bytes = ToBoard::Weather(payload).encode(&mut buf)?;
-            let publish = Publish::new(
-                Bytes::from_static(Topic::Weather.as_str().as_bytes()),
-                Bytes::copy_from_slice(bytes),
-                true,
-            );
-            link_tx.send(Packet::Publish(publish, None)).await?;
+            client
+                .publish(
+                    Topic::Weather.as_str(),
+                    QoS::AtMostOnce,
+                    true,
+                    Bytes::copy_from_slice(bytes),
+                )
+                .await?;
             info!("published weather ({} bytes)", bytes.len());
         }
     }
