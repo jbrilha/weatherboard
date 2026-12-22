@@ -16,6 +16,8 @@
 namespace {
 
 constexpr char TAG[] = "bridge_ota";
+constexpr int OTA_HTTP_BUFFER_SIZE = 4096;
+constexpr int OTA_PROGRESS_STEP = 128 * 1024;
 
 std::atomic<bridge_ota_state_t> state{OTA_STATE_IDLE};
 TaskHandle_t task = nullptr;
@@ -47,6 +49,7 @@ esp_err_t check_and_install() {
     http.url = CONFIG_BRIDGE_OTA_URL;
     http.crt_bundle_attach = esp_crt_bundle_attach;
     http.keep_alive_enable = true;
+    http.buffer_size = OTA_HTTP_BUFFER_SIZE;
 
     esp_https_ota_config_t cfg = {};
     cfg.http_config = &http;
@@ -72,13 +75,29 @@ esp_err_t check_and_install() {
              esp_app_get_description()->version);
     state = OTA_STATE_DOWNLOADING;
 
+    const int total = esp_https_ota_get_image_size(handle);
+    ESP_LOGW(TAG, "downloading %d bytes", total);
+
+    int next_mark = OTA_PROGRESS_STEP;
     do {
         err = esp_https_ota_perform(handle);
+        const int done = esp_https_ota_get_image_len_read(handle);
+        if (done >= next_mark) {
+            ESP_LOGI(TAG, "%d KB of %d KB", done / 1024, total / 1024);
+            next_mark += OTA_PROGRESS_STEP;
+        }
     } while (err == ESP_ERR_HTTPS_OTA_IN_PROGRESS);
 
     if (err != ESP_OK) {
         esp_https_ota_abort(handle);
         return err;
+    }
+
+    if (!esp_https_ota_is_complete_data_received(handle)) {
+        ESP_LOGE(TAG, "image truncated at %d of %d bytes, discarding",
+                 esp_https_ota_get_image_len_read(handle), total);
+        esp_https_ota_abort(handle);
+        return ESP_ERR_INVALID_SIZE;
     }
 
     err = esp_https_ota_finish(handle);

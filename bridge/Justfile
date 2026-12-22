@@ -16,6 +16,15 @@ flash:
 monitor:
     @just idf_py monitor
 
+ota: build
+    #!/bin/sh
+    set -e
+    pod=$(kubectl -n weatherboard get pod -l app=weatherboard -o jsonpath='{.items[0].metadata.name}')
+    kubectl -n weatherboard exec "$pod" -- mkdir -p /data/firmware
+    kubectl -n weatherboard cp build/bridge.bin "$pod":/data/firmware/firmware.bin.tmp
+    kubectl -n weatherboard exec "$pod" -- mv /data/firmware/firmware.bin.tmp /data/firmware/firmware.bin
+    mosquitto_pub -h pi5.local -q 1 -t weatherboard/bridge/ota -m ""
+
 menuconfig:
     @just idf_py menuconfig
 
