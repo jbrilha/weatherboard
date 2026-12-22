@@ -1,5 +1,6 @@
 #include "bridge_ota.hpp"
 #include "esp_app_desc.h"
+#include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_https_ota.h"
 #include "esp_log.h"
@@ -43,6 +44,7 @@ bool should_install(const esp_app_desc_t &incoming) {
 esp_err_t check_and_install() {
     esp_http_client_config_t http = {};
     http.url = CONFIG_BRIDGE_OTA_URL;
+    http.crt_bundle_attach = esp_crt_bundle_attach;
     http.keep_alive_enable = true;
 
     esp_https_ota_config_t cfg = {};
