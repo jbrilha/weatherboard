@@ -1,5 +1,6 @@
 #include "lvgl_port.hpp"
 #include "display.hpp"
+#include "driver/ppa.h"
 #include "esp_check.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
@@ -21,7 +22,11 @@ static constexpr uint32_t LVGL_TASK_PRIORITY = 2;
 static constexpr uint32_t LVGL_TASK_MAX_DELAY_MS = 500;
 static constexpr uint32_t LVGL_TASK_MIN_DELAY_MS = (1000 / CONFIG_FREERTOS_HZ);
 
-static void *rot_buf = nullptr;
+static constexpr size_t FRAME_BUFFER_SIZE =
+    MIPI_DSI_LCD_H_RES * MIPI_DSI_LCD_V_RES * sizeof(lv_color_t);
+
+static ppa_client_handle_t ppa_srm = nullptr;
+static void *frame_buffer = nullptr;
 
 LVGLPort::LVGLPort(I2C &i2c)
     : display(i2c), lv_display(nullptr), lv_touch(nullptr), lv_cursor(nullptr),
@@ -38,39 +43,48 @@ LVGLPort::~LVGLPort() {
             vTaskDelete(lv_task);
         }
         lv_unlock();
-        esp_lcd_dpi_panel_event_callbacks_t cbs = {};
-        esp_lcd_dpi_panel_register_event_callbacks(display.get_panel_handle(),
-                                                   &cbs, nullptr);
         lv_deinit();
+    }
+    if (ppa_srm != nullptr) {
+        ppa_unregister_client(ppa_srm);
     }
     heap_caps_free(buf1);
     heap_caps_free(buf2);
-    heap_caps_free(rot_buf);
 }
 
 static void lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area,
                           uint8_t *px_map) {
-    lv_display_rotation_t rot = lv_display_get_rotation(disp);
-
     lv_area_t a = *area;
-    uint32_t stride = lv_area_get_width(&a) * 3;
+    lv_display_rotate_area(disp, &a);
 
-    if (rot != LV_DISPLAY_ROTATION_0) {
-        lv_color_format_t cf = lv_display_get_color_format(disp);
-        int32_t w = lv_area_get_width(area);
-        int32_t h = lv_area_get_height(area);
-        uint32_t src_stride = lv_draw_buf_width_to_stride(w, cf);
-        lv_display_rotate_area(disp, &a);
-        stride = lv_draw_buf_width_to_stride(lv_area_get_width(&a), cf);
-        lv_draw_sw_rotate(px_map, rot_buf, w, h, src_stride, stride, rot, cf);
-        px_map = static_cast<uint8_t *>(rot_buf);
-    }
+    ppa_srm_oper_config_t srm = {};
+    srm.in.buffer = px_map;
+    srm.in.pic_w = lv_area_get_width(area);
+    srm.in.pic_h = lv_area_get_height(area);
+    srm.in.block_w = srm.in.pic_w;
+    srm.in.block_h = srm.in.pic_h;
+    srm.in.srm_cm = PPA_SRM_COLOR_MODE_RGB888;
+    srm.out.buffer = frame_buffer;
+    srm.out.buffer_size = FRAME_BUFFER_SIZE;
+    srm.out.pic_w = MIPI_DSI_LCD_H_RES;
+    srm.out.pic_h = MIPI_DSI_LCD_V_RES;
+    srm.out.block_offset_x = a.x1;
+    srm.out.block_offset_y = a.y1;
+    srm.out.srm_cm = PPA_SRM_COLOR_MODE_RGB888;
+    srm.rotation_angle =
+        static_cast<ppa_srm_rotation_angle_t>(lv_display_get_rotation(disp));
+    srm.scale_x = 1.0f;
+    srm.scale_y = 1.0f;
+    srm.mode = PPA_TRANS_MODE_NON_BLOCKING;
+    srm.user_data = disp;
+    ESP_ERROR_CHECK(ppa_do_scale_rotate_mirror(ppa_srm, &srm));
+}
 
-    esp_lcd_panel_handle_t panel_handle =
-        static_cast<esp_lcd_panel_handle_t>(lv_display_get_user_data(disp));
-
-    esp_lcd_panel_draw_bitmap(panel_handle, a.x1, a.y1, a.x2 + 1, a.y2 + 1,
-                              px_map);
+static bool notify_ppa_flush_ready(ppa_client_handle_t client,
+                                   ppa_event_data_t *event_data,
+                                   void *user_data) {
+    lv_display_flush_ready(static_cast<lv_display_t *>(user_data));
+    return false;
 }
 
 static void lvgl_touch_cb(lv_indev_t *indev, lv_indev_data_t *data) {
@@ -87,14 +101,6 @@ static void lvgl_touch_cb(lv_indev_t *indev, lv_indev_data_t *data) {
     } else {
         data->state = LV_INDEV_STATE_RELEASED;
     }
-}
-
-static bool notify_lvgl_flush_ready(esp_lcd_panel_handle_t panel,
-                                    esp_lcd_dpi_panel_event_data_t *edata,
-                                    void *user_ctx) {
-    lv_display_t *disp = (lv_display_t *)user_ctx;
-    lv_display_flush_ready(disp);
-    return false;
 }
 
 static void increase_lvgl_tick(void *arg) { lv_tick_inc(LVGL_TICK_PERIOD_MS); }
@@ -128,17 +134,12 @@ esp_err_t LVGLPort::init() {
 
     lv_init();
     lv_display = lv_display_create(MIPI_DSI_LCD_H_RES, MIPI_DSI_LCD_V_RES);
-    lv_display_set_user_data(lv_display, panel);
     lv_display_set_color_format(lv_display, LV_COLOR_FORMAT_RGB888);
 
     size_t alignment = 1;
 
     size_t draw_buffer_sz =
         MIPI_DSI_LCD_H_RES * LVGL_DRAW_BUF_LINES * sizeof(lv_color_t);
-
-    rot_buf = heap_caps_aligned_calloc(64, 1, draw_buffer_sz,
-                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-    assert(rot_buf);
 
     buf1 = heap_caps_aligned_calloc(alignment, 1, draw_buffer_sz,
                                     MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
@@ -151,11 +152,19 @@ esp_err_t LVGLPort::init() {
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(lv_display, lvgl_flush_cb);
 
-    esp_lcd_dpi_panel_event_callbacks_t cbs = {};
-    cbs.on_color_trans_done = notify_lvgl_flush_ready;
     ESP_RETURN_ON_ERROR(
-        esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, lv_display),
-        TAG, "register DPI panel callbacks failed");
+        esp_lcd_dpi_panel_get_frame_buffer(panel, 1, &frame_buffer), TAG,
+        "get frame buffer failed");
+
+    ppa_client_config_t ppa_cfg = {};
+    ppa_cfg.oper_type = PPA_OPERATION_SRM;
+    ESP_RETURN_ON_ERROR(ppa_register_client(&ppa_cfg, &ppa_srm), TAG,
+                        "register PPA client failed");
+
+    ppa_event_callbacks_t ppa_cbs = {};
+    ppa_cbs.on_trans_done = notify_ppa_flush_ready;
+    ESP_RETURN_ON_ERROR(ppa_client_register_event_callbacks(ppa_srm, &ppa_cbs),
+                        TAG, "register PPA callbacks failed");
 
     ESP_LOGI(TAG, "Use esp_timer as LVGL tick timer");
     const esp_timer_create_args_t lvgl_tick_timer_args = {

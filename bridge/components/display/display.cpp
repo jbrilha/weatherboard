@@ -193,9 +193,6 @@ esp_err_t Display::init_panel(void) {
         esp_lcd_new_panel_jd9365(mipi_dbi_io, &lcd_dev_config, &panel_handle),
         TAG, "create JD9365 panel failed");
 
-    ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_enable_dma2d(panel_handle), TAG,
-                        "enable DMA2D failed");
-
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(panel_handle), TAG,
                         "reset panel failed");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel_handle), TAG,

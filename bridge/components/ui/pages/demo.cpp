@@ -174,7 +174,7 @@ static void fill_test_cb(lv_event_t *e) {
     }
 }
 
-static lv_display_rotation_t last_rot = LV_DISPLAY_ROTATION_0;
+static lv_display_rotation_t last_rot = LV_DISPLAY_ROTATION_270;
 
 static void rotate_test_cb(lv_event_t *e) {
     switch (last_rot) {
