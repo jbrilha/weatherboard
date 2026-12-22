@@ -1,6 +1,7 @@
 #include "bridge_ota.hpp"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_https_ota.h"
 #include "esp_log.h"
@@ -51,6 +52,10 @@ esp_err_t check_and_install() {
     cfg.http_config = &http;
 
     esp_https_ota_handle_t handle = nullptr;
+    ESP_LOGI(TAG, "internal heap: free %u, largest block %u",
+             heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+
     esp_err_t err = esp_https_ota_begin(&cfg, &handle);
     if (err != ESP_OK) {
         return err;
