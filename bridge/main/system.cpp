@@ -12,6 +12,7 @@
 #include "mdns.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "weather_mqtt.hpp"
 #include <inttypes.h>
 #include <string.h>
 
@@ -20,8 +21,7 @@ static constexpr char MDNS_HOSTNAME[] = "bridge";
 
 constexpr int NETIF_ATTEMPTS = 3;
 constexpr uint32_t NETIF_BACKOFF_MS = 100;
-constexpr uint64_t OTA_VALIDATE_DELAY_US = 60ULL * 1000 * 1000;
-constexpr uint64_t OTA_VALIDATE_DELAY_S = OTA_VALIDATE_DELAY_US / 1000000;
+constexpr char OTA_TOPIC[] = "weatherboard/bridge/ota";
 constexpr uint32_t SAFE_MODE_CLEAN_RUN_S = 600;
 constexpr uint8_t SAFE_MODE_BOOT_THRESHOLD = 5;
 constexpr uint32_t RTC_BOOT_MAGIC = 0xB007C0DE;
@@ -56,8 +56,6 @@ const char *system_reset_reason_str(esp_reset_reason_t reason) {
 namespace {
 system_status_t status = {};
 bool initialized = false;
-system_health_fn health_check = nullptr;
-esp_timer_handle_t validate_timer = nullptr;
 
 bool reset_was_abnormal(esp_reset_reason_t r) {
     return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT ||
@@ -75,10 +73,12 @@ esp_timer_handle_t clean_run_timer = nullptr;
 uint32_t boot_attempts_load(void) {
     uint32_t stored = 0;
     nvs_handle_t h;
+
     if (status.nvs_ok && nvs_open(BOOT_NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u32(h, BOOT_KEY, &stored);
         nvs_close(h);
     }
+
     uint32_t rtc = rtc_boot_magic == RTC_BOOT_MAGIC ? rtc_boot_attempts : 0;
     return rtc > stored ? rtc : stored;
 }
@@ -90,10 +90,12 @@ void boot_attempts_store(uint32_t n) {
     if (!status.nvs_ok) {
         return;
     }
+
     nvs_handle_t h;
     if (nvs_open(BOOT_NS, NVS_READWRITE, &h) != ESP_OK) {
         return;
     }
+
     nvs_set_u32(h, BOOT_KEY, n);
     nvs_commit(h);
     nvs_close(h);
@@ -104,6 +106,7 @@ void clean_run_cb(void *arg) {
     if (status.boot_attempts == 0) {
         return;
     }
+
     boot_attempts_store(0);
     status.boot_attempts = 0;
     ESP_LOGW(TAG, "ran for %" PRIu32 " s, boot counter reset",
@@ -118,6 +121,7 @@ void arm_clean_run_timer(void) {
         .name = "clean_run",
         .skip_unhandled_events = false,
     };
+
     if (esp_timer_create(&args, &clean_run_timer) != ESP_OK ||
         esp_timer_start_once(clean_run_timer, (uint64_t)SAFE_MODE_CLEAN_RUN_S *
                                                   1000000ULL) != ESP_OK) {
@@ -173,16 +177,19 @@ bool init_nvs(void) {
         status.nvs_erased = true;
         ret = nvs_flash_init();
     }
+
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "nvs init failed (%s), running without nvs",
                  esp_err_to_name(ret));
         return false;
     }
+
     return true;
 }
 
 bool init_netif(void) {
     uint32_t backoff = NETIF_BACKOFF_MS;
+
     for (int i = 0; i < NETIF_ATTEMPTS; i++) {
         esp_err_t ret = esp_netif_init();
         if (ret == ESP_OK) {
@@ -193,6 +200,7 @@ bool init_netif(void) {
         vTaskDelay(pdMS_TO_TICKS(backoff));
         backoff *= 2;
     }
+
     ESP_LOGE(TAG, "netif init failed, no ip networking on this boot");
     return false;
 }
@@ -232,35 +240,14 @@ void check_coredump(void) {
              cd_summary.exc_task, cd_summary.exc_pc);
 }
 
-void validate_cb(void *arg) {
-    (void)arg;
-    bool healthy = (health_check != nullptr) ? health_check() : true;
-    if (healthy) {
-        system_ota_mark_valid();
-        return;
-    }
-    ESP_LOGE(TAG, "health check failed, rolling back to the previous image");
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+void on_ota_trigger(const char * /*data*/, size_t /*len*/) {
+    ESP_LOGW(TAG, "ota trigger received");
+    bridge_ota_check_now();
 }
 
-void arm_ota_validation(void) {
-    if (!system_ota_is_pending_verify()) {
-        return;
-    }
-
-    ESP_LOGW(TAG, "image is PENDING_VERIFY, health check in %llu s",
-             OTA_VALIDATE_DELAY_S);
-
-    const esp_timer_create_args_t args = {
-        .callback = validate_cb,
-        .arg = nullptr,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "ota_validate",
-        .skip_unhandled_events = false,
-    };
-    if (esp_timer_create(&args, &validate_timer) != ESP_OK ||
-        esp_timer_start_once(validate_timer, OTA_VALIDATE_DELAY_US) != ESP_OK) {
-        ESP_LOGE(TAG, "could not arm validation timer, marking valid now");
+void on_mqtt_ack(int /*msg_id*/) {
+    if (system_ota_is_pending_verify()) {
+        ESP_LOGW(TAG, "broker acked a publish, confirming this image");
         system_ota_mark_valid();
     }
 }
@@ -299,6 +286,7 @@ void system_mark_clean_run(void) {
     if (status.boot_attempts == 0) {
         return;
     }
+
     boot_attempts_store(0);
     status.boot_attempts = 0;
     ESP_LOGW(TAG, "clean run confirmed early, boot counter reset");
@@ -315,10 +303,9 @@ bool system_ota_is_pending_verify(void) {
         esp_ota_get_state_partition(running, &state) != ESP_OK) {
         return false;
     }
+
     return state == ESP_OTA_IMG_PENDING_VERIFY;
 }
-
-void system_ota_set_health_check(system_health_fn fn) { health_check = fn; }
 
 esp_err_t system_ota_mark_valid(void) {
     esp_err_t ret = esp_ota_mark_app_valid_cancel_rollback();
@@ -327,6 +314,7 @@ esp_err_t system_ota_mark_valid(void) {
     } else {
         ESP_LOGE(TAG, "mark app valid failed (%s)", esp_err_to_name(ret));
     }
+
     return ret;
 }
 
@@ -371,13 +359,11 @@ system_status_t system_init(void) {
         ESP_LOGE(TAG, "a core dump is waiting to be reported and erased");
     }
     if (status.safe_mode) {
-        ESP_LOGE(TAG, "SAFE MODE: only eth and OTA");
+        ESP_LOGE(TAG, "SAFE MODE: only eth, MQTT and OTA");
     }
     if (system_is_degraded()) {
         ESP_LOGE(TAG, "node is running DEGRADED");
     }
-
-    arm_ota_validation();
 
     return status;
 }
@@ -389,12 +375,14 @@ bool system_is_degraded(void) {
              status.mdns_ok);
 }
 
-void system_ota_start(void) { bridge_ota_init(); }
+void system_ota_start(WeatherMQTT &mqtt) {
+    mqtt.set_ack_handler(on_mqtt_ack);
+    mqtt.subscribe(OTA_TOPIC, 1, on_ota_trigger);
+    bridge_ota_init();
+}
 
 void system_enter_safe_mode(void) {
     ESP_LOGE(TAG, "safe mode: boot attempt %" PRIu32, system_boot_attempts());
-
-    bridge_ota_init();
 
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(30000));
