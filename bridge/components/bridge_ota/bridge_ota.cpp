@@ -86,9 +86,8 @@ esp_err_t check_and_install() {
 }
 
 void ota_task(void * /*args*/) {
-    vTaskDelay(pdMS_TO_TICKS(CONFIG_BRIDGE_OTA_FIRST_CHECK_S * 1000));
-
     while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         state = OTA_STATE_CHECKING;
         esp_err_t err = check_and_install();
         if (err == ESP_OK) {
@@ -98,7 +97,6 @@ void ota_task(void * /*args*/) {
             ESP_LOGE(TAG, "check against %s failed (%s)", CONFIG_BRIDGE_OTA_URL,
                      esp_err_to_name(err));
         }
-        vTaskDelay(pdMS_TO_TICKS(CONFIG_BRIDGE_OTA_POLL_S * 1000));
     }
 }
 
@@ -112,6 +110,14 @@ esp_err_t bridge_ota_init(void) {
         pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+    return ESP_OK;
+}
+
+esp_err_t bridge_ota_check_now(void) {
+    if (task == nullptr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xTaskNotifyGive(task);
     return ESP_OK;
 }
 
