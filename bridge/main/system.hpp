@@ -10,6 +10,7 @@ typedef struct {
     bool nvs_erased;
     bool netif_ok;
     bool event_loop_ok;
+    bool crypto_ok;
     bool mdns_ok;
     bool coredump_present;
     bool safe_mode;

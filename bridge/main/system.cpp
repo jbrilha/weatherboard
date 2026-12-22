@@ -12,6 +12,7 @@
 #include "mdns.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "psa/crypto.h"
 #include "weather_mqtt.hpp"
 #include <inttypes.h>
 #include <string.h>
@@ -19,6 +20,8 @@
 static constexpr char TAG[] = "SYSTEM";
 static constexpr char MDNS_HOSTNAME[] = "bridge";
 
+constexpr int CRYPTO_ATTEMPTS = 2;
+constexpr uint32_t CRYPTO_RETRY_MS = 50;
 constexpr int NETIF_ATTEMPTS = 3;
 constexpr uint32_t NETIF_BACKOFF_MS = 100;
 constexpr char OTA_TOPIC[] = "weatherboard/bridge/ota";
@@ -219,6 +222,20 @@ bool init_mdns(void) {
     return true;
 }
 
+bool init_crypto(void) {
+    for (int i = 0; i < CRYPTO_ATTEMPTS; i++) {
+        psa_status_t st = psa_crypto_init();
+        if (st == PSA_SUCCESS) {
+            return true;
+        }
+        ESP_LOGW(TAG, "psa crypto init %d/%d failed (%ld)", i + 1,
+                 CRYPTO_ATTEMPTS, (long)st);
+        vTaskDelay(pdMS_TO_TICKS(CRYPTO_RETRY_MS));
+    }
+    ESP_LOGE(TAG, "psa crypto unavailable, node cannot run secure sessions");
+    return false;
+}
+
 const char *ok_str(bool ok) { return ok ? "ok" : "FAIL"; }
 
 esp_core_dump_summary_t cd_summary;
@@ -344,6 +361,8 @@ system_status_t system_init(void) {
     if (!status.event_loop_ok) {
         ESP_LOGE(TAG, "event loop create failed (%s)", esp_err_to_name(ret));
     }
+
+    status.crypto_ok = init_crypto();
 
     status.mdns_ok = status.netif_ok && status.event_loop_ok && init_mdns();
 
