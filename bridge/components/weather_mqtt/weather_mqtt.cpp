@@ -42,8 +42,6 @@ void mqtt_event_handler(void *handler_args, esp_event_base_t base,
     case MQTT_EVENT_SUBSCRIBED:
         ESP_LOGI(TAG, "MQTT_EVENT_SUBSCRIBED, msg_id=%d, return code=0x%02x ",
                  event->msg_id, (uint8_t)*event->data);
-        msg_id = esp_mqtt_client_publish(client, "topic/qos0", "data", 0, 0, 0);
-        ESP_LOGI(TAG, "sent publish successful, msg_id=%d", msg_id);
         break;
     case MQTT_EVENT_UNSUBSCRIBED:
         ESP_LOGI(TAG, "MQTT_EVENT_UNSUBSCRIBED, msg_id=%d", event->msg_id);
@@ -109,11 +107,11 @@ WeatherMQTT::WeatherMQTT() : client_config{}, client_handle(nullptr) {
 WeatherMQTT::~WeatherMQTT() {}
 
 esp_err_t WeatherMQTT::init() {
-    ESP_RETURN_ON_ERROR(
-        esp_mqtt_client_register_event(
-            client_handle, static_cast<esp_mqtt_event_id_t>(ESP_EVENT_ANY_ID),
-            mqtt_event_handler, nullptr),
-        TAG, "register MQTT event handler failed");
+    ESP_RETURN_ON_ERROR(esp_mqtt_client_register_event(
+                            client_handle,
+                            static_cast<esp_mqtt_event_id_t>(ESP_EVENT_ANY_ID),
+                            mqtt_event_handler, nullptr),
+                        TAG, "register MQTT event handler failed");
 
     ESP_RETURN_ON_ERROR(esp_mqtt_client_start(client_handle), TAG,
                         "start MQTT client failed");
