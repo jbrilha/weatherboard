@@ -1,10 +1,12 @@
 #include "audio.hpp"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "ethernet.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/projdefs.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "i2c.hpp"
 #include <sys/lock.h>
 #include <sys/param.h>
 #include <unistd.h>
@@ -21,14 +23,13 @@ extern "C" void app_main(void) {
     static Ethernet eth = Ethernet();
     eth.init();
 
+    static WeatherMQTT mqtt = WeatherMQTT();
+    system_ota_start(mqtt);
+    mqtt.init();
+
     if (system_in_safe_mode()) {
         system_enter_safe_mode();
     }
-
-    system_ota_start();
-
-    static WeatherMQTT mqtt = WeatherMQTT();
-    mqtt.init();
 
     static BLE ble = BLE();
     ble.init();
